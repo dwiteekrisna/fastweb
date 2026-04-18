@@ -156,7 +156,7 @@ body { font-family:'DM Sans',sans-serif; background:var(--paper); color:var(--in
     </button>
     <div class="form-header">
       <h2>Welcome back</h2>
-      <p>Sign in to your student account</p>
+      <p>Please login to your account </p>
     </div>
     {% if error %}
     <div class="error-msg visible">{{ error }}</div>
@@ -165,7 +165,7 @@ body { font-family:'DM Sans',sans-serif; background:var(--paper); color:var(--in
       <!-- Logic: Hidden input ensures 'next' persists even if URL params are stripped by browser -->
       <input type="hidden" name="next" value="{{ next_url }}">
       <div class="field">
-        <label>Registration Number</label>
+        <label>Registration Number / Username</label>
         <input name="username" type="text" placeholder="Enter your reg. number" autocomplete="username" required>
       </div>
       <div class="field">
