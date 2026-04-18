@@ -26,7 +26,7 @@ if not os.path.exists(UPLOAD_FOLDER):
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 # --- CONFIGURATION VARIABLES ---
-SUMMARY_LIMIT = 3           # Strictly only 3 AI summaries allowed
+SUMMARY_LIMIT = 10           # Strictly only 3 AI summaries allowed
 SUMMARY_COOLDOWN = 60       # Manual button retry cooldown
 POST_COOLDOWN = 120         # Wait 120s after posting for auto-AI to finish
 # -------------------------------
@@ -73,13 +73,9 @@ def _enforce_summary_and_eligibility(db_name):
 async def _ai_logic_wrapper(notice_id, title, content, file_path, skip_enforce=False):
     db_name = os.getenv("DBs_NAME")
     instr = (
-        f"Create a short fact-sheet for the notice: '{title}'.\n"
-        "RULES:\n"
-        "1. OVERVIEW: State what the notice is about, the Date, and the Venue using simple words.\n"
-        "2. DATA GROUPING: Do not list individual names. Provide counts.\n"
-        "3. CONTACTS: Max 2 officials.\n"
-        "4. FORMAT: Plain-text only. NO markdown stars, hashes, or italics.\n"
-        "5. OMISSION: If detail is missing, skip it."
+    f"Summarize this announcement post as a short paragraph. "
+    f"Include ‘Specific info: topic, date, venue, and counts (no names)’ only if all are available; otherwise omit. "
+    f"if any mention images/files. Keep it brief, plain text only."
     )
     prompt = f"{instr}\n\nNotice Content: {content}"
     
@@ -107,7 +103,8 @@ async def _ai_logic_wrapper(notice_id, title, content, file_path, skip_enforce=F
             if img_bytes: parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
             res = await client.aio.models.generate_content(model="gemini-flash-latest", contents=[types.Content(role="user", parts=parts)])
             if res.text:
-                _save_summary(notice_id, _clean_ai_text(res.text), db_name, skip_enforce=skip_enforce)
+                # PASSED title TO _save_summary HERE
+                _save_summary(notice_id, title, _clean_ai_text(res.text), db_name, skip_enforce=skip_enforce)
                 return True, "Success"
         except: continue
 
@@ -127,36 +124,36 @@ async def _ai_logic_wrapper(notice_id, title, content, file_path, skip_enforce=F
                         data = await resp.json()
                         sum_text = data.get("result", {}).get("response")
                         if sum_text:
-                            _save_summary(notice_id, _clean_ai_text(sum_text), db_name, skip_enforce=skip_enforce)
+                            # PASSED title TO _save_summary HERE
+                            _save_summary(notice_id, title, _clean_ai_text(sum_text), db_name, skip_enforce=skip_enforce)
                             return True, "Success"
         except: pass
     return False, "Failed"
     
-def _save_summary(notice_id, text, db_name, skip_enforce=False):
+def _save_summary(notice_id, title, text, db_name, skip_enforce=False):
     try:
         conn = get_db(db_name)
         cursor = conn.cursor()
         
         if skip_enforce:
-            # PURE UPDATE: Only touches the summary text box. 
-            # Does not move the row, change IDs, or affect indexing/hierarchy.
+            # PURE UPDATE: Now includes title updates
             cursor.execute(
-                "UPDATE notice_summaries SET summary = %s WHERE notice_id = %s", 
-                (text, notice_id)
+                "UPDATE notice_summaries SET title = %s, summary = %s WHERE notice_id = %s", 
+                (title, text, notice_id)
             )
-            # If for some reason the row didn't exist yet (but was eligible), create it
+            # If for some reason the row didn't exist yet (but was eligible), create it with title
             if cursor.rowcount == 0:
                 cursor.execute(
-                    "INSERT INTO notice_summaries (notice_id, summary) VALUES (%s, %s)", 
-                    (notice_id, text)
+                    "INSERT INTO notice_summaries (notice_id, title, summary) VALUES (%s, %s, %s)", 
+                    (notice_id, title, text)
                 )
         else:
-            # Standard path for NEW posts
+            # Standard path for NEW posts: Now inserts title and handles DUPLICATE KEY with title
             cursor.execute("""
-                INSERT INTO notice_summaries (notice_id, summary) 
-                VALUES (%s, %s) 
-                ON DUPLICATE KEY UPDATE summary = %s
-            """, (notice_id, text, text))
+                INSERT INTO notice_summaries (notice_id, title, summary) 
+                VALUES (%s, %s, %s) 
+                ON DUPLICATE KEY UPDATE title = %s, summary = %s
+            """, (notice_id, title, text, title, text))
             
         conn.commit()
         conn.close()
@@ -166,7 +163,6 @@ def _save_summary(notice_id, text, db_name, skip_enforce=False):
             _enforce_summary_and_eligibility(db_name)
     except Exception as e:
         print(f"Save Summary Error: {e}")
-
 
 def _start_background_ai(notice_id, title, content, file_path, skip_enforce=False):
     def run_loop():

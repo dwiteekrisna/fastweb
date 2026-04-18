@@ -20,6 +20,8 @@ from core.database import get_db
 # Import your new Async AI Engine
 from core.ai_engine import get_ai_response_stream
 
+# Ensure /static/announcement folder exists
+os.makedirs(os.path.join(BASE_DIR, "static", "announcement"), exist_ok=True)
 # ======================================================
 # FLASK BCRYPT POLYFILL (Enhanced Compatibility)
 # ======================================================
@@ -160,11 +162,29 @@ async def chat(request: Request):
             return JSONResponse({"response": "Lacebit AI is currently offline."}, status_code=503)
         try:
             form = await request.form()
-            msg = form.get('message', '')
-            hist = json.loads(form.get('history', '[]'))
+            msg = form.get('message', '').strip()
+            
+            try:
+                hist = json.loads(form.get('history', '[]'))
+            except:
+                hist = []
+                
+            # [CRITICAL FIX]: Removed restrictive filename check. 
+            # Now reliably accepts Blobs from canvas.toBlob()
             img = form.get('image')
-            img_bytes = await img.read() if isinstance(img, UploadFile) and img.filename else None
-            img_type = img.content_type if isinstance(img, UploadFile) and img.filename else None
+            img_bytes, img_type = None, None
+            if img and hasattr(img, 'read'):
+                raw = await img.read()
+                if raw:
+                    img_bytes = raw
+                    img_type = getattr(img, 'content_type', None) or 'image/jpeg'
+
+            # Inject default prompt so AI doesn't complain about "empty inputs"
+            if img_bytes and not msg:
+                msg = "Please analyze and describe the contents of this image in detail."
+            elif not img_bytes and not msg:
+                msg = "Hello!" 
+
             u_name = user.get('display_name') or user.get('name') or "Student"
 
             async def generate():
@@ -181,7 +201,9 @@ async def chat(request: Request):
 
             headers = { 'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache', 'Expires': '0' }
             return StreamingResponse(generate(), media_type='text/plain', headers=headers)
+        
         except Exception as e:
+            print(f"[CHAT ROUTE ERROR] {e}")
             return Response("Server Error", status_code=500)
 
     return render_template(request, 'chat.html', user=user)
@@ -224,6 +246,7 @@ async def login(request: Request):
 
     error = request.query_params.get('error')
     return render_template(request, 'login.html', error=error, next_url=next_url)
+
 @app.api_route('/register', methods=['GET', 'POST'])
 async def register(request: Request):
     if not REGS_READY: return Response("Service offline", status_code=503)
