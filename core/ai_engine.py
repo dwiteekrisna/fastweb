@@ -191,14 +191,21 @@ class DatabaseContextManager:
 # ======================================================
 # 4. GEMINI PROVIDER (PRIMARY AI)
 # ======================================================
+# ======================================================
+# 4. GEMINI PROVIDER (PRIMARY AI)
+# ======================================================
 class GeminiProvider:
     def __init__(self, api_keys: list, model_name: str, debug: bool = True):
         self.api_keys = api_keys
-        self.model_name = model_name
+        # Explicit fallback chain models defined here
+        self.primary_model = "gemini-flash-lite-latest"
+        self.secondary_model = "gemini-flash-latest"
+        
         self.debug = debug
         self.current_key_idx = 0
         self.clients = {}
         self.blocked_keys = {}
+        self.blocked_models = {}  # NEW: Tracks 503 global model blacklists
         self.lock = asyncio.Lock()
 
     def _log(self, message):
@@ -233,58 +240,81 @@ class GeminiProvider:
             if not key:
                 raise FallbackRequired("All keys currently blocked.")
             
-            self._log(f"[USE] Gemini Key {key_num}")
-            try:
-                contents = formatted_history.copy()
-                new_parts = []
-                if opt_image: 
-                    new_parts.append(types.Part.from_bytes(data=opt_image, mime_type="image/jpeg"))
-                
-                new_parts.append(types.Part.from_text(text=user_message))
-                contents.append(types.Content(role="user", parts=new_parts))
+            # Loop up to 2 times for model fallback using the SAME key
+            for attempt in range(2):
+                now = time.time()
+                # Clean expired model blacklists
+                self.blocked_models = {m: exp for m, exp in self.blocked_models.items() if exp > now}
 
-                safety = [
-                    types.SafetySetting(category=c, threshold="BLOCK_NONE") 
-                    for c in ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
-                ]
-
-                yielded = False
-                stream = await client.aio.models.generate_content_stream(
-                    model=self.model_name, 
-                    contents=contents, 
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_instr, 
-                        temperature=0.7, 
-                        safety_settings=safety
-                    )
-                )
-                
-                async for chunk in stream:
-                    if chunk.text: 
-                        yield str(chunk.text)
-                        yielded = True
-                
-                if yielded: 
-                    self._log(f"[SUCCESS] Gemini Key {key_num}")
-                    return 
-                else: 
-                    raise Exception("SAFETY_BLOCK")
-
-            except Exception as e:
-                err = str(e)
-                if "SAFETY" in err or "finish_reason: 3" in err:
-                    self._log(f"[BLOCK] Key {key_num} safety triggered. Switching to Cloudflare.")
-                    raise FallbackRequired("Safety triggered")
+                if self.primary_model not in self.blocked_models:
+                    target_model = self.primary_model
+                elif self.secondary_model not in self.blocked_models:
+                    target_model = self.secondary_model
                 else:
-                    async with self.lock: 
-                        self.blocked_keys[key] = time.time() + 600
+                    raise FallbackRequired("All Gemini models globally blacklisted (503).")
+
+                self._log(f"[USE] Gemini Key {key_num} | Model: {target_model}")
+                try:
+                    contents = formatted_history.copy()
+                    new_parts = []
+                    if opt_image: 
+                        new_parts.append(types.Part.from_bytes(data=opt_image, mime_type="image/jpeg"))
                     
-                    self._log(f"[FAIL] Key {key_num}: {err}")
-                    reason = "429" if "429" in err else "other"
+                    new_parts.append(types.Part.from_text(text=user_message))
+                    contents.append(types.Content(role="user", parts=new_parts))
+
+                    safety = [
+                        types.SafetySetting(category=c, threshold="BLOCK_NONE") 
+                        for c in ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
+                    ]
+
+                    yielded = False
+                    first_chunk = True
+                    stream = await client.aio.models.generate_content_stream(
+                        model=target_model, 
+                        contents=contents, 
+                        config=types.GenerateContentConfig(
+                            system_instruction=sys_instr, 
+                            temperature=0.7, 
+                            safety_settings=safety
+                        )
+                    )
                     
-                    if i == len(self.api_keys) - 1: 
-                        raise ResourceExhausted(reason)
-                    continue 
+                    async for chunk in stream:
+                        if chunk.text: 
+                            if first_chunk:
+                                yield "\x00" # Indicator sent to frontend
+                                first_chunk = False
+                            yield str(chunk.text)
+                            yielded = True
+                    
+                    if yielded: 
+                        self._log(f"[SUCCESS] Gemini Key {key_num} | Model: {target_model}")
+                        return 
+                    else: 
+                        raise Exception("SAFETY_BLOCK")
+
+                except Exception as e:
+                    err = str(e)
+                    if "503" in err:
+                        # Blacklist the model globally, but preserve the API key
+                        self.blocked_models[target_model] = time.time() + 600
+                        self._log(f"[BLOCK] Model {target_model} returned 503. Blacklisted globally for 10m.")
+                        continue # Loops back to try secondary model on SAME key
+
+                    elif "SAFETY" in err or "finish_reason: 3" in err:
+                        self._log(f"[BLOCK] Key {key_num} safety triggered. Switching to Cloudflare.")
+                        raise FallbackRequired("Safety triggered")
+                    else:
+                        # Standard 429 or quota error -> Blacklist Key
+                        async with self.lock: 
+                            self.blocked_keys[key] = time.time() + 600
+                        self._log(f"[FAIL] Key {key_num} | Error: {err}")
+                        reason = "429" if "429" in err else "other"
+                        break # Breaks the model loop, moves to NEXT key
+
+            if i == len(self.api_keys) - 1: 
+                raise ResourceExhausted(reason if 'reason' in locals() else "other")
 
 
 # ======================================================
@@ -312,23 +342,17 @@ class CloudflareProvider:
 
         cf_msgs = [{"role": "system", "content": sys_instr}]
         
-        # [CRITICAL FIX]: Safely parse history. Previous turns with images store 'content' as a list, 
-        # which causes .strip() to throw an AttributeError and silently crash the Cloudflare stream.
         for e in history[-4:] if history else []:
             r = "assistant" if e.get('role') == 'assistant' else 'user'
             raw_content = e.get('content', '')
-            
             if isinstance(raw_content, list):
-                # Extract pure text if the previous payload was a multimodal list array
                 text_parts = [part.get('text', '') for part in raw_content if part.get('type') == 'text']
                 t = " ".join(text_parts).strip()
             else:
                 t = str(raw_content).strip()
-                
             if r == 'user' and t == user_message.strip(): continue
             if t: cf_msgs.append({"role": r, "content": t})
 
-        # ── IMAGE FIX: send image as base64 image_url (same as working aiengine.txt) ──
         if opt_image:
             b64_img = base64.b64encode(opt_image).decode("utf-8")
             user_content = [
@@ -341,7 +365,6 @@ class CloudflareProvider:
         cf_msgs.append({"role": "user", "content": user_content})
         payload = {"messages": cf_msgs, "stream": True, "max_tokens": 2048}
 
-        # [COMPATIBILITY FIX]: Ensure Cloudflare Native /run/ vision models also receive the direct image root string
         if opt_image:
             payload["image"] = b64_img
 
@@ -357,6 +380,7 @@ class CloudflareProvider:
                         if resp.status == 200:
                             token_count = 0
                             buffer = b""
+                            first_chunk = True
                             
                             async for raw_chunk in resp.content.iter_any():
                                 buffer += raw_chunk
@@ -381,6 +405,9 @@ class CloudflareProvider:
                                             token = parsed["response"]
                                             
                                         if token:
+                                            if first_chunk:
+                                                yield "\x00" # Indicator sent to frontend
+                                                first_chunk = False
                                             token_count += 1
                                             yield str(token)
                                     except json.JSONDecodeError:
@@ -404,12 +431,12 @@ class CloudflareProvider:
                 except Exception as e:
                     self._log(f"[CF ERROR] {type(e).__name__}: {e}")
                     break
-
+                    
 # ======================================================
 # 6. CORE ENGINE ORCHESTRATOR
 # ======================================================
 class LacebitAIEngine:
-    DEBUG_MODE = False # Set False in production
+    DEBUG_MODE = False# Set False in production
 
     def __init__(self):
         # Configuration setup
@@ -460,7 +487,7 @@ class LacebitAIEngine:
             f"RULES: 1. Address as {u_first}. 2. You != {u_first}. "
             f"3. If the user asks who created or developed you, you MUST explicitly tell them your developer is {bot['developer'] if bot else 'Dev'}. " # <--- ADD THIS RULE
             f"4. Format Names in **Bold**. 5. Use _Italic_, ***Bold+Italic***, ###, >, `Code`."
-            f"5. current time & date : {now.strftime("%Y-%m-%d %H:%M:%S")}"
+            f"5. current time & date : {now.strftime("%Y-%m-%d %H:%M:%S")}, use it when needed"
         )
 
         # 3. HISTORY DEDUPLICATION (GEMINI FORMATTING)

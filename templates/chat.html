@@ -164,13 +164,19 @@
 @keyframes blink-cur { 0%,100%{opacity:1;} 50%{opacity:0;} }
 
 /* Typing indicator */
-.typing-row { display:flex; gap:8px; }
-.typing-bubble { background:var(--card); border:1px solid var(--border); border-radius:18px; border-bottom-left-radius:5px; padding:14px 18px; display:flex; gap:5px; align-items:center; }
+.typing-row { display:flex; gap:8px; flex-direction:column; align-items:flex-start; }
+.typing-row-inner { display:flex; gap:8px; align-items:flex-start; width:100%; }
+.typing-bubble { background:var(--card); border:1px solid var(--border); border-radius:18px; border-bottom-left-radius:5px; padding:14px 18px; display:flex; gap:5px; align-items:center; transition:opacity .25s ease, transform .25s ease; }
+.typing-bubble.fade-out { opacity:0; transform:translateY(-6px) scale(.97); pointer-events:none; }
 .tdot { width:7px; height:7px; border-radius:50%; background:#ccc; animation:bounce 1.2s ease-in-out infinite; }
 .tdot:nth-child(2){animation-delay:.2s;} .tdot:nth-child(3){animation-delay:.4s;}
 @keyframes bounce { 0%,80%,100%{transform:translateY(0)} 40%{transform:translateY(-7px)} }
 [data-theme="dark"] .typing-bubble { background:#181820; border-color:rgba(255,255,255,.06); }
 [data-theme="dark"] .tdot { background:#2e2e36; }
+.thinking-timer { font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--muted); margin-left:42px; margin-bottom:4px; font-variant-numeric:tabular-nums; transition:opacity .2s; }
+.response-timer { font-size:11px; font-weight:600; letter-spacing:.04em; color:var(--muted); margin-left:42px; margin-bottom:4px; font-variant-numeric:tabular-nums; }
+@keyframes bubbleIn { from{opacity:0;transform:translateY(10px) scale(.97);} to{opacity:1;transform:none;} }
+.msg-row.bot.streaming-in { animation:bubbleIn .3s cubic-bezier(.22,.68,0,1.2) both; }
 
 /* WELCOME */
 .welcome { display:flex; flex-direction:column; align-items:center; text-align:center; padding:24px 20px; flex:1; justify-content:center; }
@@ -540,13 +546,23 @@ async function addBotMsg(text){
 function showTyping(){
   const box=document.getElementById('chat-box');
   const row=document.createElement('div'); row.className='typing-row'; row.id='typing';
+  // Live timer shown above the bubble
+  const timer=document.createElement('div'); timer.className='thinking-timer'; timer.id='thinking-timer'; timer.textContent='0.0s';
+  // Inner row holds avatar + bubble side by side
+  const inner=document.createElement('div'); inner.className='typing-row-inner';
   const av=document.createElement('div'); av.className='msg-av bot';
   av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
-  const bub=document.createElement('div'); bub.className='typing-bubble';
-  bub.innerHTML='<div class="tdot"></div><div class="tdot"></div><div class="tdot"></div>';
-  row.appendChild(av); row.appendChild(bub); box.appendChild(row); box.scrollTop=box.scrollHeight;
+  const bub=document.createElement('div'); bub.className='typing-bubble'; bub.id='typing-bubble';
+  bub.innerHTML='<span style="font-size:13px; color:var(--muted); font-weight:500;">AI is thinking</span><div class="tdot" style="margin-left:6px;"></div><div class="tdot"></div><div class="tdot"></div>';
+  inner.appendChild(av); inner.appendChild(bub);
+  row.appendChild(timer); row.appendChild(inner);
+  box.appendChild(row); box.scrollTop=box.scrollHeight;
 }
-function hideTyping(){ document.getElementById('typing')?.remove(); }
+function hideTyping(){
+  const bub=document.getElementById('typing-bubble');
+  if(bub){ bub.classList.add('fade-out'); }
+  setTimeout(()=>{ document.getElementById('typing')?.remove(); }, 280);
+}
 
 /* ── SEND (chunk-immediate streaming + per-chunk typewriter) ── */
 async function send(){
@@ -570,37 +586,28 @@ async function send(){
     fd.append('history', JSON.stringify(chatHistory.slice(-4)));
     if(compressedBlob) fd.append('image', compressedBlob, 'image.jpg');
 
+    const t0 = performance.now(); // ── timer starts the moment user sends ──
+
+    // Live-tick the thinking timer every 100ms
+    const tickInterval = setInterval(()=>{
+      const el = document.getElementById('thinking-timer');
+      if(el) el.textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+    }, 100);
+
     const response = await fetch('/chat', {method:'POST', body:fd});
     if(!response.ok) throw new Error('Server error '+response.status);
 
-    hideTyping();
-    document.getElementById('welcome')?.remove();
-
-    // Build bot bubble immediately — empty at first
-    const box = document.getElementById('chat-box');
-    const row = document.createElement('div'); row.className='msg-row bot';
-    const av  = document.createElement('div'); av.className='msg-av bot';
-    av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
-    const wrap       = document.createElement('div'); wrap.className='bubble-wrap';
-    const bub        = document.createElement('div'); bub.className='bubble bot';
-    const contentDiv = document.createElement('div');
-    const timeDiv    = document.createElement('div'); timeDiv.className='btime'; timeDiv.textContent=ts();
-    bub.appendChild(contentDiv);
-    wrap.appendChild(bub); wrap.appendChild(timeDiv);
-    row.appendChild(av); row.appendChild(wrap);
-    box.appendChild(row);
-    box.scrollTop=box.scrollHeight;
-
-    // ── TYPEWRITER QUEUE ─────────────────────────────────────────
-    // One shared queue fed by ALL chunks. Drain starts on first chunk
-    // arrival — so text begins appearing immediately without waiting
-    // for the full response. Each new chunk just pushes more chars in.
-    const CHAR_SPEED = 4; // ms per character — lower = faster
-    let charQueue   = [];
-    let fullText    = '';  // complete raw text (for history)
-    let displayed   = '';  // what has actually been rendered so far
+    // ── STREAMING + TYPEWRITER ────────────────────────────────────
+    const CHAR_MS = 8;          // ms per character — fast but still readable
+    let fullText    = '';       // raw text from server (grows with chunks)
+    let displayed   = '';       // what typewriter has actually rendered so far
+    let charQueue   = [];       // chars waiting to be typed out
     let draining    = false;
     let streamDone  = false;
+    let streamStarted = false;
+
+    let box, row, av, wrap, bub, contentDiv, timeDiv, respTimerDiv;
+    let respTickInterval = null;
 
     const cursor = document.createElement('span');
     cursor.className = 'typing-cursor';
@@ -619,29 +626,75 @@ async function send(){
       if(charQueue.length === 0){
         draining = false;
         if(streamDone){
-          // All chunks received AND queue empty — final clean render
+          // All chars typed — final clean render, freeze timer
           cursor.remove();
           contentDiv.innerHTML = parseMarkdown(fullText);
-          if(fullText.includes('```') && !bub.classList.contains('has-code')){
-            bub.classList.add('has-code');
-            wrap.className = 'bubble-wrap wide';
-          }
           box.scrollTop = box.scrollHeight;
+          if(respTimerDiv){
+            clearInterval(respTickInterval);
+            const finalSec = ((performance.now() - t0) / 1000).toFixed(1);
+            respTimerDiv.textContent = '⏱ ' + finalSec + 's';
+          }
         }
         return;
       }
-      // Pop one char, append to displayed, re-render
       displayed += charQueue.shift();
       render();
-      setTimeout(drain, CHAR_SPEED);
+      setTimeout(drain, CHAR_MS);
     }
 
-    // Called for every backend chunk — starts drain immediately on first call
     function onChunk(text){
-      fullText += text;
-      for(const ch of text) charQueue.push(ch);
-      // Kick off drain only if not already running
-      if(!draining){ draining = true; drain(); }
+      // 1. Detect \x00 signal — switch from thinking → response bubble
+      if(!streamStarted && text.includes('\x00')){
+        streamStarted = true;
+        text = text.replace(/\x00/g, '');
+
+        hideTyping();
+        document.getElementById('welcome')?.remove();
+
+        box = document.getElementById('chat-box');
+
+        // ── Response timer row (above the bubble, same style as thinking timer)
+        respTimerDiv = document.createElement('div');
+        respTimerDiv.className = 'response-timer';
+        respTimerDiv.textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+
+        row = document.createElement('div'); row.className='msg-row bot streaming-in';
+        av  = document.createElement('div'); av.className='msg-av bot';
+        av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
+
+        wrap       = document.createElement('div'); wrap.className='bubble-wrap';
+        bub        = document.createElement('div'); bub.className='bubble bot';
+        contentDiv = document.createElement('div');
+        timeDiv    = document.createElement('div'); timeDiv.className='btime'; timeDiv.textContent=ts();
+
+        bub.appendChild(contentDiv);
+        wrap.appendChild(bub); wrap.appendChild(timeDiv);
+        row.appendChild(av); row.appendChild(wrap);
+
+        // Wrap both timer + row in a column container so timer sits above
+        const col = document.createElement('div');
+        col.style.cssText = 'display:flex; flex-direction:column; align-items:flex-start;';
+        col.appendChild(respTimerDiv);
+        col.appendChild(row);
+
+        setTimeout(()=>{
+          box.appendChild(col);
+          box.scrollTop = box.scrollHeight;
+          // Tick response timer above bubble while streaming
+          respTickInterval = setInterval(()=>{
+            if(respTimerDiv) respTimerDiv.textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+          }, 100);
+        }, 200);
+      }
+
+      // 2. Feed chars into the typewriter queue
+      if(streamStarted){
+        text = text.replace(/\x00/g, '');
+        fullText += text;
+        for(const ch of text) charQueue.push(ch);
+        if(!draining){ draining = true; drain(); }
+      }
     }
 
     // ── READ STREAM ──────────────────────────────────────────────
@@ -654,20 +707,25 @@ async function send(){
       const chunk = decoder.decode(value, {stream:true});
       if(chunk) onChunk(chunk);
     }
-    // Flush any remaining bytes
     const tail = decoder.decode();
     if(tail) onChunk(tail);
 
-    // Mark stream finished — drain() will do final render once queue empties
+    // Stream fully received — let typewriter drain naturally then freeze timer
+    clearInterval(tickInterval);
     streamDone = true;
     if(!draining && charQueue.length === 0){
-      // Edge case: queue already empty when stream ends
-      cursor.remove();
+      // Already empty — finalise immediately
+      if(cursor.parentNode) cursor.remove();
       contentDiv.innerHTML = parseMarkdown(fullText);
       box.scrollTop = box.scrollHeight;
+      if(respTimerDiv){
+        clearInterval(respTickInterval);
+        const finalSec = ((performance.now() - t0) / 1000).toFixed(1);
+        respTimerDiv.textContent = '⏱ ' + finalSec + 's';
+      }
     }
 
-    // Wait for drain to finish before releasing send button
+    // Wait for typewriter to finish before releasing send button
     await new Promise(resolve => {
       (function wait(){ (!draining && streamDone) ? resolve() : setTimeout(wait, 30); })();
     });
@@ -676,6 +734,7 @@ async function send(){
     chatHistory.push({role:'assistant', content:fullText});
 
   } catch(e){
+    clearInterval(tickInterval);
     hideTyping();
     console.error('Streaming error:', e);
     addBotMsg('⚠️ Connection error or server timeout. Please try again.');

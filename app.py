@@ -169,8 +169,6 @@ async def chat(request: Request):
             except:
                 hist = []
                 
-            # [CRITICAL FIX]: Removed restrictive filename check. 
-            # Now reliably accepts Blobs from canvas.toBlob()
             img = form.get('image')
             img_bytes, img_type = None, None
             if img and hasattr(img, 'read'):
@@ -179,7 +177,6 @@ async def chat(request: Request):
                     img_bytes = raw
                     img_type = getattr(img, 'content_type', None) or 'image/jpeg'
 
-            # Inject default prompt so AI doesn't complain about "empty inputs"
             if img_bytes and not msg:
                 msg = "Please analyze and describe the contents of this image in detail."
             elif not img_bytes and not msg:
@@ -188,7 +185,7 @@ async def chat(request: Request):
             u_name = user.get('display_name') or user.get('name') or "Student"
 
             async def generate():
-                yield b'\xe2\x80\x8b'
+                yield b'\xe2\x80\x8b' # Initial buffer padding to bypass proxy limits
                 gen = ai_mod.get_ai_response_stream(msg, hist, img_bytes, img_type, u_name)
                 try:
                     async for chunk in gen:
