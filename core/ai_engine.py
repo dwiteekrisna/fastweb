@@ -91,6 +91,7 @@ class DatabaseContextManager:
             'bot_info': {'data': None, 'expiry': 0},
             'principal': {'data': None, 'expiry': 0},
             'hod': {'data': None, 'expiry': 0},
+            'notices': {'data': None, 'expiry': 0},
             'fuzzy': {} 
         }
 
@@ -186,6 +187,50 @@ class DatabaseContextManager:
             self.db_cache['fuzzy'][cache_key] = {'data': data, 'expiry': now + 3600}
             return data
         except: return None
+
+    # Notice keywords for fast local matching (no AI cost)
+    _NOTICE_KEYWORDS = {'notice', 'notices', 'announcement', 'announcements', 'circular',
+                         'update', 'updates', 'news', 'bulletin', 'noticeboard', 'notice board'}
+
+    def _is_notice_query(self, msg_l):
+        """Fast O(1) keyword check — no regex, no AI tokens spent."""
+        return any(kw in msg_l for kw in self._NOTICE_KEYWORDS)
+
+    def fetch_notices(self, msg_l):
+        """Fetches top 3 notice summaries only when user asks about notices."""
+        if not self._is_notice_query(msg_l):
+            return None
+
+        now = time.time()
+        if self.db_cache['notices']['data'] and now < self.db_cache['notices']['expiry']:
+            return self.db_cache['notices']['data']
+
+        try:
+            # Notice tables are in DBs_NAME (secureapp), not DB_NAME (college_db)
+            notice_db = os.getenv("DBs_NAME", self.db_name)
+            conn = get_db(notice_db)
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                "SELECT s.title, s.summary, n.created_at FROM notice_summaries s "
+                "JOIN notices n ON s.notice_id = n.id "
+                "WHERE n.created_at >= NOW() - INTERVAL 30 DAY "
+                "ORDER BY n.created_at DESC LIMIT 3"
+            )
+            rows = cursor.fetchall()
+            conn.close()
+            if not rows:
+                return None
+            # Compact format: "1. Title (Date) — Summary" per notice
+            lines = []
+            for i, r in enumerate(rows):
+                posted = r['created_at'].strftime("%d %b %Y") if r.get('created_at') else ""
+                lines.append(f"{i+1}. {r['title']} (Posted: {posted}) — {r['summary']}")
+            data = "NOTICE BOARD (Latest):\n" + "\n".join(lines)
+            self.db_cache['notices'] = {'data': data, 'expiry': now + 300}  # 5 min cache
+            return data
+        except Exception as e:
+            self._log(f"DB Notice Error: {e}")
+            return None
 
 
 # ======================================================
@@ -465,20 +510,21 @@ class LacebitAIEngine:
             asyncio.to_thread(self.db.fetch_bot_identity),
             asyncio.to_thread(self.db.fetch_principal, msg_l),
             asyncio.to_thread(self.db.fetch_hod, msg_l),
-            asyncio.to_thread(self.db.fetch_fuzzy_staff, msg_l)
+            asyncio.to_thread(self.db.fetch_fuzzy_staff, msg_l),
+            asyncio.to_thread(self.db.fetch_notices, msg_l)
         ]
         if image_bytes:
             db_tasks.append(asyncio.to_thread(ImageProcessor.optimize_image_sync, image_bytes))
         
         results = await asyncio.gather(*db_tasks)
-        bot, principal, hod, fuzzy = results[0], results[1], results[2], results[3]
-        opt_image = results[4] if image_bytes else None
+        bot, principal, hod, fuzzy, notices = results[0], results[1], results[2], results[3], results[4]
+        opt_image = results[5] if image_bytes else None
 
         u_full  = user_name if user_name else "Student"
         u_first = u_full.split()[0]
 
         # 2. TOKEN-EFFICIENT SYSTEM INSTRUCTION
-        db_data = "\n".join(filter(None, [principal, hod, fuzzy]))
+        db_data = "\n".join(filter(None, [principal, hod, fuzzy, notices]))
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
         sys_instr = (
             f"You are {bot['bot_name'] if bot else 'AI'} developed by {bot['developer'] if bot else 'Dev'}. "
@@ -486,8 +532,10 @@ class LacebitAIEngine:
             f"User full name: {u_full}. Address them as: {u_first}. DATA: {db_data}. "
             f"RULES: 1. Address as {u_first}. 2. You != {u_first}. "
             f"3. If the user asks who created or developed you, you MUST explicitly tell them your developer is {bot['developer'] if bot else 'Dev'}. " # <--- ADD THIS RULE
-            f"4. Format Names in **Bold**. 5. Use _Italic_, ***Bold+Italic***, ###, >, `Code`."
-            f"5. current time & date : {now.strftime("%Y-%m-%d %H:%M:%S")}, use it when needed"
+            f"4. Format response with full Markdown: **bold**, *italic*, ***bold italic***, ~~strikethrough~~, `inline code`, ```code blocks```, > blockquotes, - bullets, 1. numbered lists, [links](url), | tables |, and headings (# H1, ## H2, ### H3). "
+            f"5. Current time & date for information only when needed : {now.strftime("%Y-%m-%d %H:%M:%S")},"
+            f"6. Don't give any number, name, department information, class  schedule and events which is not provided you by the database., simply tell you don't have the information."
+            f"7. If NOTICE BOARD data is present in DATA, share it when user asks about notices/announcements/updates."
         )
 
         # 3. HISTORY DEDUPLICATION (GEMINI FORMATTING)

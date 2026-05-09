@@ -1,6 +1,10 @@
 {% extends "core.html" %}
 {% block title %}LaceBit AI — Chat{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+{% endblock %}
+
 {% block extra_style %}
 /* Sidebar: desktop visible inline, mobile slide-in */
 .sidebar { width:var(--sidebar-w); flex-shrink:0; position:relative; transform:none; z-index:100; transition:none; }
@@ -70,7 +74,7 @@
 #chat-box::-webkit-scrollbar-thumb { background:var(--border); border-radius:4px; }
 [data-theme="dark"] #chat-box::-webkit-scrollbar-thumb { background:rgba(255,255,255,.05); }
 
-.msg-row { display:flex; gap:8px; animation:pop .28s cubic-bezier(.22,.68,0,1.2) both; }
+.msg-row { display:flex; gap:8px; max-width:100%; animation:pop .28s cubic-bezier(.22,.68,0,1.2) both; }
 @keyframes pop { from{opacity:0;transform:translateY(8px) scale(.97);} to{opacity:1;transform:none;} }
 .msg-row.bot { flex-direction:row; justify-content:flex-start; align-items:flex-start; }
 .msg-row.user { flex-direction:row-reverse; justify-content:flex-start; align-items:flex-start; }
@@ -86,19 +90,19 @@
 [data-theme="dark"] .msg-av.bot img { mix-blend-mode:screen; }
 .msg-av.user { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:var(--ink); }
 
-.bubble-wrap { display:flex; flex-direction:column; max-width:min(78vw,540px); }
+.bubble-wrap { display:flex; flex-direction:column; max-width:min(85vw,540px); min-width:0; }
 .msg-row.user .bubble-wrap { align-items:flex-end; }
 .msg-row.bot  .bubble-wrap { align-items:flex-start; }
 .msg-row.bot .bubble-wrap.wide {
-  max-width:none; width:calc(100% - 38px); flex:1; min-width:0;
+  max-width:100%; flex:1; min-width:0; overflow:hidden;
 }
 
-.bubble { padding:12px 16px; border-radius:18px; font-size:14px; line-height:1.7; word-break:break-word; }
+.bubble { padding:12px 16px; border-radius:18px; font-size:14px; line-height:1.7; word-break:break-word; box-sizing:border-box; }
 .bubble.user { background:var(--ink); color:#fff; border-bottom-right-radius:5px; }
 .bubble.user p { margin:0; }
 .bubble img.att { max-width:100%; border-radius:10px; margin-bottom:6px; display:block; }
 .bubble.bot { background:var(--card); border:1px solid var(--border); border-bottom-left-radius:5px; overflow:hidden; }
-.bubble.bot.has-code { width:100%; }
+.bubble.bot.has-code { width:100%; max-width:100%; }
 .btime { font-size:10px; color:var(--muted); margin-top:3px; padding:0 3px; }
 .msg-row.user .btime { text-align:right; }
 [data-theme="dark"] .bubble.bot { background:#181820; border-color:rgba(255,255,255,.06); color:#c9c7c0; }
@@ -109,18 +113,28 @@
 .bubble.bot p { margin:0 0 8px; }
 .bubble.bot p:last-child { margin-bottom:0; }
 .bubble.bot h1 { font-family:'Syne',sans-serif; font-size:1.3em; font-weight:800; margin:14px 0 6px; padding-bottom:5px; border-bottom:2px solid var(--border); line-height:1.25; }
-.bubble.bot h2 { font-family:'Syne',sans-serif; font-size:1.15em; font-weight:700; margin:12px 0 5px; line-height:1.3; }
+.bubble.bot h2 { font-family:'Syne',sans-serif; font-size:1.15em; font-weight:700; margin:12px 0 5px; line-height:1.3; border-bottom:1px solid var(--border); padding-bottom:3px; }
 .bubble.bot h3 { font-family:'Syne',sans-serif; font-size:1.05em; font-weight:700; margin:10px 0 4px; }
-.bubble.bot h4 { font-family:'Syne',sans-serif; font-size:.97em; font-weight:600; margin:8px 0 4px; color:#444; }
-.bubble.bot h1:first-child,.bubble.bot h2:first-child,.bubble.bot h3:first-child,.bubble.bot h4:first-child { margin-top:0; }
+.bubble.bot h4 { font-family:'Syne',sans-serif; font-size:.97em; font-weight:600; margin:8px 0 4px; color:#555; }
+.bubble.bot h5 { font-family:'Syne',sans-serif; font-size:.9em; font-weight:600; margin:6px 0 3px; color:#666; }
+.bubble.bot h6 { font-family:'Syne',sans-serif; font-size:.85em; font-weight:600; margin:5px 0 3px; color:#777; }
+.bubble.bot h1:first-child,.bubble.bot h2:first-child,.bubble.bot h3:first-child,.bubble.bot h4:first-child,.bubble.bot h5:first-child,.bubble.bot h6:first-child { margin-top:0; }
 .bubble.bot strong { font-weight:700; }
 .bubble.bot em { font-style:italic; }
 .bubble.bot del { text-decoration:line-through; color:var(--muted); }
 .bubble.bot code { font-family:'Courier New',monospace; font-size:.85em; background:rgba(10,10,15,.07); color:#c0392b; padding:2px 6px; border-radius:5px; border:1px solid rgba(10,10,15,.1); white-space:nowrap; }
 [data-theme="dark"] .bubble.bot code { background:rgba(255,255,255,.06); color:#c87a7a; border-color:rgba(255,255,255,.08); }
 [data-theme="dark"] .bubble.bot strong { color:#dbd9d2; }
+[data-theme="dark"] .bubble.bot em { color:#c0bdb5; }
+[data-theme="dark"] .bubble.bot del { color:#4a4a52; }
+[data-theme="dark"] .bubble.bot h1,[data-theme="dark"] .bubble.bot h2 { color:#dbd9d2; border-color:rgba(255,255,255,.08); }
+[data-theme="dark"] .bubble.bot h3,[data-theme="dark"] .bubble.bot h4,[data-theme="dark"] .bubble.bot h5,[data-theme="dark"] .bubble.bot h6 { color:#c0bdb5; }
 [data-theme="dark"] .bubble.bot a { color:#5a9ad8; }
 [data-theme="dark"] .bubble.bot blockquote { background:rgba(168,204,48,.04); border-color:rgba(168,204,48,.3); color:#5a5a64; }
+[data-theme="dark"] .bubble.bot table th { background:#2a2a36; color:#c9c7c0; }
+[data-theme="dark"] .bubble.bot table td { border-color:rgba(255,255,255,.06); }
+[data-theme="dark"] .bubble.bot tr:nth-child(even) td { background:rgba(255,255,255,.02); }
+[data-theme="dark"] .bubble.bot .md-table-wrap { border-color:rgba(255,255,255,.08); }
 
 /* CODE BLOCK */
 .bubble.bot pre { background:#1e2030; border-radius:10px; margin:10px 0; overflow:hidden; width:100%; display:block; box-sizing:border-box; }
@@ -141,6 +155,8 @@
   color:#e2e8f4; background:none; border:none; border-radius:0;
   white-space:pre; word-break:normal; word-wrap:normal; tab-size:2; min-width:0; max-width:100%;
 }
+.bubble.bot pre code.hljs { background:transparent; padding:14px 16px 16px; }
+.bubble.bot pre code, [data-theme="dark"] .bubble.bot pre code { color:#abb2bf; background:transparent; border:none; }
 .bubble.bot ul { margin:6px 0 8px; padding-left:0; list-style:none; }
 .bubble.bot ul li { position:relative; padding-left:16px; margin-bottom:4px; line-height:1.6; }
 .bubble.bot ul li::before { content:'•'; position:absolute; left:2px; top:0; color:var(--accent2); font-weight:700; }
@@ -303,6 +319,7 @@
 {% endblock %}
 
 {% block extra_script %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 /* ── STATE — read from Jinja or fallback for raw file ── */
 const USER_NAME = (function(){
@@ -359,7 +376,7 @@ function parseMarkdown(raw){
       while(i<lines.length && !lines[i].startsWith('```')){ code.push(lines[i]); i++; }
       i++; blocks.push({type:'code', lang, text:code.join('\n')}); continue;
     }
-    const h=line.match(/^(#{1,4})\s+(.+)/);
+    const h=line.match(/^(#{1,6})\s+(.+)/);
     if(h){ blocks.push({type:'h',level:h[1].length,text:h[2]}); i++; continue; }
     if(/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)){ blocks.push({type:'hr'}); i++; continue; }
     if(line.startsWith('> ')){
@@ -433,12 +450,26 @@ function parseMarkdown(raw){
     return build(items,items[0]?.depth||0);
   }
 
+  const langColors = {
+    javascript: '#f1e05a', js: '#f1e05a', python: '#4B8BBE', py: '#4B8BBE',
+    html: '#e34c26', css: '#563d7c', java: '#b07219', c: '#555555',
+    cpp: '#f34b7d', 'c++': '#f34b7d', csharp: '#178600', 'c#': '#178600', cs: '#178600',
+    php: '#4F5D95', ruby: '#701516', rb: '#701516', go: '#00ADD8', rust: '#dea584', rs: '#dea584',
+    typescript: '#3178c6', ts: '#3178c6', swift: '#F05138', kotlin: '#A97BFF', kt: '#A97BFF',
+    sql: '#e38c00', bash: '#89e051', sh: '#89e051', shell: '#89e051', json: '#8b8b8b',
+    xml: '#0060ac', yaml: '#cb171e', yml: '#cb171e', markdown: '#083fa1', md: '#083fa1'
+  };
+
   let html='';
   blocks.forEach(b=>{
     if(b.type==='blank') return;
     if(b.type==='code'){
       const id='c'+Math.random().toString(36).slice(2,9);
-      html+=`<pre><div class="code-top"><span class="code-lang">${escH(b.lang)||'CODE'}</span><button class="copy-btn" onclick="cpCode('${id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy</button></div><code id="${id}">${escH(b.text)}</code></pre>`;
+      const rawLang = b.lang || '';
+      const cleanLang = rawLang.toLowerCase().trim();
+      const dotColor = langColors[cleanLang] || '#888';
+      
+      html+=`<pre><div class="code-top"><div style="display:flex;align-items:center;gap:6px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};box-shadow:0 0 8px ${dotColor}80;"></span><span class="code-lang" style="color:${dotColor};">${escH(rawLang)||'CODE'}</span></div><button class="copy-btn" onclick="cpCode('${id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy</button></div><code id="${id}" class="language-${cleanLang}">${escH(b.text)}</code></pre>`;
     } else if(b.type==='h'){ html+=`<h${b.level}>${inline(b.text)}</h${b.level}>`;
     } else if(b.type==='hr'){ html+=`<hr>`;
     } else if(b.type==='blockquote'){ html+=`<blockquote>${inline(b.text)}</blockquote>`;
@@ -524,7 +555,7 @@ function addUserMsg(text, imgSrc){
 async function addBotMsg(text){
   document.getElementById('welcome')?.remove();
   const box=document.getElementById('chat-box');
-  const hasCode = text.includes('```');
+  const hasCode = text.includes('```') || text.includes('|') || /^#{1,6} /m.test(text);
   const row=document.createElement('div'); row.className='msg-row bot';
   const av=document.createElement('div'); av.className='msg-av bot';
   av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
@@ -614,12 +645,14 @@ async function send(){
 
     function render(){
       contentDiv.innerHTML = parseMarkdown(displayed);
-      if(displayed.includes('```') && !bub.classList.contains('has-code')){
+      const needsWide = displayed.includes('```') || displayed.includes('|') || /^#{1,6} /m.test(displayed);
+      if(needsWide && !bub.classList.contains('has-code')){
         bub.classList.add('has-code');
         wrap.className = 'bubble-wrap wide';
       }
       contentDiv.appendChild(cursor);
       box.scrollTop = box.scrollHeight;
+      if(window.hljs) { contentDiv.querySelectorAll('pre code:not(.hljs)').forEach(b => hljs.highlightElement(b)); }
     }
 
     function drain(){
@@ -629,6 +662,7 @@ async function send(){
           // All chars typed — final clean render, freeze timer
           cursor.remove();
           contentDiv.innerHTML = parseMarkdown(fullText);
+          if(window.hljs) { contentDiv.querySelectorAll('pre code:not(.hljs)').forEach(b => hljs.highlightElement(b)); }
           box.scrollTop = box.scrollHeight;
           if(respTimerDiv){
             clearInterval(respTickInterval);

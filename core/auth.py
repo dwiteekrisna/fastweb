@@ -2,19 +2,30 @@
 
 import uuid
 import os
+import time
 from datetime import datetime, timedelta
 # FLASK IMPORT REMOVED
 from core.database import get_db
 
 DBs_NAME = os.getenv("DBs_NAME")
 
+# In-memory session cache: avoids 2 DB queries per authenticated request
+_session_cache = {}  # {session_id: {'user': dict, 'expiry': float}}
+_CACHE_TTL = 60  # seconds
+
 def get_current_user(request):
     """
     Logic: Retrieves session from cookie and validates against DB.
-    Fix: Standardized naive datetime comparison.
+    Optimized: In-memory cache (60s TTL) avoids repeated DB hits.
     """
     sid = request.cookies.get('session_id')
     if not sid: return None
+    
+    # Cache hit check
+    now = time.time()
+    cached = _session_cache.get(sid)
+    if cached and now < cached['expiry']:
+        return cached['user']
     
     conn = get_db(DBs_NAME)
     if not conn: return None
@@ -26,6 +37,7 @@ def get_current_user(request):
         session_record = cursor.fetchone()
         
         if not session_record:
+            _session_cache.pop(sid, None)
             conn.close()
             return None
             
@@ -35,6 +47,7 @@ def get_current_user(request):
         if session_record['expires_at'] < datetime.now():
             cursor.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
             conn.commit()
+            _session_cache.pop(sid, None)
             conn.close()
             return None
             
@@ -45,6 +58,11 @@ def get_current_user(request):
         """, (session_record['user_id'],))
         user = cursor.fetchone()
         conn.close()
+        
+        # Populate cache on successful lookup
+        if user:
+            _session_cache[sid] = {'user': user, 'expiry': now + _CACHE_TTL}
+        
         return user
     except Exception as e:
         print(f"[AUTH ERROR]: {e}")
@@ -91,6 +109,7 @@ def validate_user_login(username, password, bcrypt):
 def create_user_session(user_id, is_admin, name):
     """
     Logic: Clears old sessions for user and creates a new 7-day session.
+    Also purges globally expired sessions for DB hygiene.
     """
     sid = str(uuid.uuid4())
     # Standard local time matching the get_current_user check
@@ -100,6 +119,9 @@ def create_user_session(user_id, is_admin, name):
         cursor = conn.cursor()
         # SINGLE DEVICE ALGORITHM: Delete existing sessions
         cursor.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+        
+        # Purge globally expired sessions (DB hygiene)
+        cursor.execute("DELETE FROM sessions WHERE expires_at < NOW()")
         
         cursor.execute("""
             INSERT INTO sessions (user_id, session_id, is_admin, name, expires_at) 
@@ -114,6 +136,8 @@ def create_user_session(user_id, is_admin, name):
         
 def delete_session(sid):
     if not sid: return
+    # Invalidate cache immediately
+    _session_cache.pop(sid, None)
     conn = get_db(DBs_NAME)
     try:
         cursor = conn.cursor()

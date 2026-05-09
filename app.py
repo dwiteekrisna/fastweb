@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 import bcrypt as raw_bcrypt
-import json, traceback, asyncio
+import json, traceback, asyncio, time
 from urllib.parse import urlencode
 
 # Essential Base Import
@@ -56,6 +56,13 @@ regs, REGS_READY = safe_import('core.regs',['get_user_status', 'process_registra
 home_mod, HOME_READY = safe_import('core.home',['get_home_notices', 'handle_post_notice', 'handle_edit_notice', 'handle_delete_notice', 'handle_manual_summary'])
 ai_mod, AI_READY = safe_import('core.ai_engine', ['get_ai_response_stream'])
 att, ATT_READY = safe_import('core.attendance',['create_subject_and_enroll', 'get_subjects_for_admin', 'mark_student_attendance', 'get_user_attendance_stats', 'get_admin_student_list', 'get_semester_rankings', 'get_all_subjects_with_counts', 'get_subjects_hierarchical', 'delete_subject', 'archive_subject', 'set_archive_status', 'get_users_for_enrollment'])
+
+# ======================================================
+# RATE LIMITING
+# ======================================================
+_failed_logins = {}  # {(ip, username): {'count': int, 'lock_until': float}}
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_DURATION = 300  # 5 minutes
 
 # ======================================================
 # APP INITIALIZATION
@@ -217,10 +224,33 @@ async def login(request: Request):
     if request.method == 'POST':
         u_name = form_data.get('username', '').strip()
         u_pass = form_data.get('password', '')
+        # Get real client IP (Cloudflare or Nginx proxy)
+        client_ip = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", request.client.host).split(",")[0].strip()
+        
+        # Rate Limiting Check (Track IP and Username independently)
+        now = time.time()
+        ip_key = f"ip:{client_ip}"
+        user_key = f"user:{u_name}"
+        
+        ip_record = _failed_logins.get(ip_key, {'count': 0, 'lock_until': 0})
+        user_record = _failed_logins.get(user_key, {'count': 0, 'lock_until': 0})
+        
+        # Check if either IP or Username is locked
+        if now < ip_record['lock_until']:
+            remaining = int((ip_record['lock_until'] - now) / 60) or 1
+            return redirect_with_params('/login', error=f"Too many attempts. IP locked for {remaining} minutes.", next=next_url)
+            
+        if now < user_record['lock_until']:
+            remaining = int((user_record['lock_until'] - now) / 60) or 1
+            return redirect_with_params('/login', error=f"Account locked due to too many failed attempts. Try again in {remaining} minutes.", next=next_url)
         
         user, error_msg = auth.validate_user_login(u_name, u_pass, bcrypt)
         
         if user:
+            # Clear rate limit on success
+            _failed_logins.pop(ip_key, None)
+            _failed_logins.pop(user_key, None)
+                
             sid = auth.create_user_session(user['id'], user['is_admin'], user['name'])
             if sid:
                 resp = RedirectResponse(url=next_url, status_code=303)
@@ -234,10 +264,21 @@ async def login(request: Request):
                     expires=604800,
                     httponly=True, 
                     samesite='lax', 
-                    path='/'
+                    path='/',
+                    secure=True
                 )
                 return resp
             return redirect_with_params('/login', error="Session creation failed.", next=next_url)
+        # Increment rate limit on failure
+        ip_record['count'] += 1
+        if ip_record['count'] >= MAX_FAILED_ATTEMPTS:
+            ip_record['lock_until'] = now + LOCKOUT_DURATION
+        _failed_logins[ip_key] = ip_record
+        
+        user_record['count'] += 1
+        if user_record['count'] >= MAX_FAILED_ATTEMPTS:
+            user_record['lock_until'] = now + LOCKOUT_DURATION
+        _failed_logins[user_key] = user_record
         
         return redirect_with_params('/login', error=error_msg, next=next_url)
 
@@ -425,7 +466,10 @@ async def ai_summary(id: int, request: Request):
     return JSONResponse(home_mod.handle_manual_summary(DBs_NAME, id))
 
 @app.get('/check-summary/{id}')
-async def check_summary(id: int):
+async def check_summary(id: int, request: Request):
+    user = auth.get_current_user(request)
+    if not user: return JSONResponse({"status": "error", "msg": "Unauthorized"}, status_code=401)
+    
     conn = get_db(DBs_NAME); cursor = conn.cursor(dictionary=True)
     cursor.execute("SELECT summary FROM notice_summaries WHERE notice_id = %s", (id,))
     res = cursor.fetchone(); conn.close()
