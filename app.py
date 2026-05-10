@@ -199,17 +199,11 @@ async def chat(request: Request):
             async def generate():
                 yield b'\xe2\x80\x8b' # Initial buffer padding to bypass proxy limits
                 gen = ai_mod.get_ai_response_stream(msg, hist, img_bytes, img_type, u_name)
-                sent_signal = False
                 try:
                     async for chunk in gen:
-                        if chunk:
-                            if not sent_signal and chunk.startswith('\x00'):
-                                sent_signal = True
-                            yield chunk.encode('utf-8')
+                        if chunk: yield chunk.encode('utf-8')
                 except Exception as e:
                     print(f"[STREAM ERROR] {e}")
-                    if not sent_signal:
-                        yield b'\x00\xe2\x9a\xa0\xef\xb8\x8f Service error. Please try again.' # \x00 + "⚠️ Service error."
                 finally:
                     try: await gen.aclose()
                     except: pass

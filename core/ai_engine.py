@@ -567,9 +567,9 @@ class LacebitAIEngine:
 
         # 6. FINAL ERROR HANDLING
         if failure_reason == "429":
-            yield "\x00" + "⚠️ We are experiencing high traffic. Please wait a moment and try again! 🙏"
+            yield "\x00we are facing high traffic kindly wait !! 🙏 We are facing token shortage issue"
         else:
-            yield "\x00" + "⚠️ The AI service is temporarily unavailable. Please retry in a few seconds."
+            yield "\x00we are facing high traffic kindly retry after sometimes"
 
 
 
