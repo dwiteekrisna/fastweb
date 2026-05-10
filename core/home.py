@@ -89,7 +89,7 @@ async def _ai_logic_wrapper(notice_id, title, content, file_path, skip_enforce=F
     f"Summarize this announcement post as a short paragraph. "
     f"Include ‘Specific info: topic, date, venue, and counts (no names)’ only if all are available; otherwise omit. "
     f"if any mention images/files. Keep it brief, plain text only.\n"
-    f"If any post mentions an event that is tomorrow, the day after, or yesterday, mention the exact date. The post date is {notice_date_str}." 
+    f"If any post mentions an event that is tomorrow, the day after, or yesterday mentioned then replace the deictic time expressions with exact date & time (if available). The post date is {notice_date_str}." 
     )
     prompt = f"{instr}\n\nNotice Content: {content}"
     
