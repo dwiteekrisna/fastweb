@@ -633,7 +633,7 @@ def get_engine_status() -> dict:
     g._sync_state(write=False)
     
     total_keys = len(g.api_keys)
-    blocked_keys = sum(1 for exp in g.blocked_keys.values() if exp > now)
+    blocked_keys = sum(1 for k in g.api_keys if g.blocked_keys.get(k, 0) > now)
     blocked_models = {m for m, exp in g.blocked_models.items() if exp > now}
 
     blocked_ratio = blocked_keys / total_keys if total_keys > 0 else 1.0
