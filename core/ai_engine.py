@@ -531,7 +531,7 @@ class LacebitAIEngine:
             f"4. Format response with full Markdown: **bold**, *italic*, ***bold italic***, ~~strikethrough~~, `inline code`, ```code blocks```, > blockquotes, - bullets, 1. numbered lists, [links](url), | tables |, and headings (# H1, ## H2, ### H3). "
             f"5. Current time & date for information only when needed : {now.strftime("%Y-%m-%d %H:%M:%S")},"
             f"6. Don't give any number, name, department information, class  schedule and events which is not provided you by the database., simply tell you don't have the information."
-            f"7. If NOTICE BOARD data is present in DATA, share it when user asks about notices/announcements/updates."
+            f"7. If NOTICE BOARD data is present in DATA, share it when user asks about notices/announcements/updates. Provide information by comparing present date and time with the notice/announcement/update date and time."
         )
 
         # 3. HISTORY DEDUPLICATION (GEMINI FORMATTING)
@@ -567,9 +567,9 @@ class LacebitAIEngine:
 
         # 6. FINAL ERROR HANDLING
         if failure_reason == "429":
-            yield "we are facing high traffic kindly wait !! 🙏 We are facing token shortage issue"
+            yield "\x00" + "⚠️ We are experiencing high traffic. Please wait a moment and try again! 🙏"
         else:
-            yield "we are facing high traffic kindly retry after sometimes"
+            yield "\x00" + "⚠️ The AI service is temporarily unavailable. Please retry in a few seconds."
 
 
 
