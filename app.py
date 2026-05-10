@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 # Essential Base Import
 from core.database import get_db
 # Import your new Async AI Engine
-from core.ai_engine import get_ai_response_stream
+from core.ai_engine import get_ai_response_stream, get_engine_status
 
 # Ensure /static/announcement folder exists
 os.makedirs(os.path.join(BASE_DIR, "static", "announcement"), exist_ok=True)
@@ -154,6 +154,11 @@ async def manifest():
 @app.get('/favicon.ico')
 async def favicon(): 
     return FileResponse(os.path.join(BASE_DIR, 'static', 'bot.png'), media_type='image/png')
+
+@app.get('/api/status')
+async def api_status():
+    """Lightweight endpoint: returns AI engine health for the chat status indicator."""
+    return JSONResponse(get_engine_status())
 
 @app.get('/')
 async def index(): return RedirectResponse(url='/login', status_code=303)

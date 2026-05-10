@@ -190,7 +190,7 @@ class DatabaseContextManager:
 
     # Notice keywords for fast local matching (no AI cost)
     _NOTICE_KEYWORDS = {'notice', 'notices', 'announcement', 'announcements', 'circular',
-                         'update', 'updates', 'news', 'bulletin', 'noticeboard', 'notice board'}
+                         'update', 'updates', 'news', 'bulletin', 'noticeboard', 'notice board', 'event', 'events'}
 
     def _is_notice_query(self, msg_l):
         """Fast O(1) keyword check — no regex, no AI tokens spent."""
@@ -232,10 +232,6 @@ class DatabaseContextManager:
             self._log(f"DB Notice Error: {e}")
             return None
 
-
-# ======================================================
-# 4. GEMINI PROVIDER (PRIMARY AI)
-# ======================================================
 # ======================================================
 # 4. GEMINI PROVIDER (PRIMARY AI)
 # ======================================================
@@ -576,10 +572,42 @@ class LacebitAIEngine:
             yield "we are facing high traffic kindly retry after sometimes"
 
 
+
 # ======================================================
 # 7. GLOBAL WRAPPER (FOR FASTAPI)
 # ======================================================
 ai_engine = LacebitAIEngine()
+
+def get_engine_status() -> dict:
+    """
+    Returns real-time status of the AI engine based on blacklisted keys/models.
+    Used by /api/status endpoint to drive the chat page status indicator.
+    """
+    now = time.time()
+    g = ai_engine.gemini
+
+    total_keys = len(g.api_keys)
+    blocked_keys = sum(1 for exp in g.blocked_keys.values() if exp > now)
+    blocked_models = {m for m, exp in g.blocked_models.items() if exp > now}
+
+    blocked_ratio = blocked_keys / total_keys if total_keys > 0 else 0
+
+    primary_down   = g.primary_model in blocked_models
+    secondary_down = g.secondary_model in blocked_models
+    both_models_down = primary_down and secondary_down
+
+    cf_configured = bool(ai_engine.config.cf_account_id and ai_engine.config.cf_token)
+
+    # --- Status Logic ---
+    if both_models_down and not cf_configured:
+        return {"status": "unavailable", "label": "Temporarily Unavailable", "dot": "🚫", "color": ""}
+    elif both_models_down or blocked_ratio >= 1.0:
+        return {"status": "heavy", "label": "Heavy Traffic", "dot": "red", "color": "#e74c3c"}
+    elif blocked_ratio >= 0.65 or primary_down:
+        return {"status": "crowded", "label": "Crowded", "dot": "yellow", "color": "#f39c12"}
+    else:
+        return {"status": "online", "label": "Online", "dot": "green", "color": ""}
+
 
 async def get_ai_response_stream(user_msg, history=None, img_bytes=None, mime_type=None, user_name="Student"):
     gen = ai_engine.generate_response_stream(user_msg, history, img_bytes, mime_type, user_name)
