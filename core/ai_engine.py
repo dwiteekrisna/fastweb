@@ -628,13 +628,25 @@ def get_engine_status() -> dict:
 
     cf_configured = bool(ai_engine.config.cf_account_id and ai_engine.config.cf_token)
 
-    # --- Status Logic ---
-    if (both_models_down or all_keys_down) and not cf_configured:
+    gemini_keys_down = (blocked_ratio >= 1.0)
+    gemini_two_models_down = (primary_down and secondary_down)
+    gemini_one_model_down = (primary_down or secondary_down) and not gemini_two_models_down
+    
+    gemini_completely_down = gemini_keys_down or gemini_two_models_down
+
+    # 4. If gemini and secondary model down -> Temporarily Unavailable
+    if gemini_completely_down and not cf_configured:
         return {"status": "unavailable", "label": "Temporarily Unavailable", "dot": "🚫", "color": ""}
-    elif both_models_down or all_keys_down:
+    
+    # 3. If all gemini api keys or 2 gemini models blacklisted -> Heavy traffic
+    elif gemini_completely_down:
         return {"status": "heavy", "label": "Heavy Traffic", "dot": "red", "color": "#e74c3c"}
-    elif blocked_ratio >= 0.65 or primary_down:
+        
+    # 2. If 65% gemini api keys blacklisted or gemini one model blacklisted -> Crowded
+    elif blocked_ratio >= 0.65 or gemini_one_model_down:
         return {"status": "crowded", "label": "Crowded", "dot": "yellow", "color": "#f39c12"}
+        
+    # 1. Ideal case -> Online
     else:
         return {"status": "online", "label": "Online", "dot": "green", "color": ""}
 
