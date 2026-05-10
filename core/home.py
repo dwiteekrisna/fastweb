@@ -72,10 +72,24 @@ def _enforce_summary_and_eligibility(db_name):
         
 async def _ai_logic_wrapper(notice_id, title, content, file_path, skip_enforce=False):
     db_name = os.getenv("DBs_NAME")
+    
+    notice_date_str = datetime.now().strftime('%Y-%m-%d')
+    try:
+        conn = get_db(db_name)
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT created_at FROM notices WHERE id = %s", (notice_id,))
+        row = cursor.fetchone()
+        if row and row['created_at']:
+            notice_date_str = row['created_at'].strftime('%Y-%m-%d')
+        conn.close()
+    except:
+        pass
+
     instr = (
     f"Summarize this announcement post as a short paragraph. "
     f"Include ‘Specific info: topic, date, venue, and counts (no names)’ only if all are available; otherwise omit. "
-    f"if any mention images/files. Keep it brief, plain text only."
+    f"if any mention images/files. Keep it brief, plain text only.\n"
+    f"If any post mentions an event that is tomorrow, the day after, or yesterday, mention the exact date. The post date is {notice_date_str}." 
     )
     prompt = f"{instr}\n\nNotice Content: {content}"
     
