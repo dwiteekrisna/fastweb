@@ -254,10 +254,13 @@ class GeminiProvider:
         now = time.time()
         try:
             if write:
-                data = {
-                    "blocked_keys": {k: exp for k, exp in self.blocked_keys.items() if exp > now},
-                    "blocked_models": {m: exp for m, exp in self.blocked_models.items() if exp > now}
-                }
+                data = {}
+                if os.path.exists(self.status_file):
+                    with open(self.status_file, "r") as f: data = json.load(f)
+                
+                data["blocked_keys"] = {k: exp for k, exp in self.blocked_keys.items() if exp > now}
+                data["blocked_models"] = {m: exp for m, exp in self.blocked_models.items() if exp > now}
+                
                 with open(self.status_file, "w") as f:
                     json.dump(data, f)
             else:
@@ -397,6 +400,17 @@ class CloudflareProvider:
         if self.debug:
             print(f"[{datetime.now().strftime('%H:%M:%S')}] {message}", flush=True)
 
+    def _mark_cf_down(self):
+        try:
+            status_file = "/tmp/fastweb_ai_status.json"
+            data = {}
+            if os.path.exists(status_file):
+                with open(status_file, "r") as f: data = json.load(f)
+            data["cf_blocked_until"] = time.time() + 600
+            with open(status_file, "w") as f: json.dump(data, f)
+        except Exception:
+            pass
+
     async def stream_generation(self, sys_instr: str, history: list, user_message: str, opt_image: bytes):
         if not self.token: return
 
@@ -489,13 +503,16 @@ class CloudflareProvider:
                         else:
                             body = await resp.text()
                             self._log(f"[CF ERROR] HTTP {resp.status} — {body[:200]}")
+                            self._mark_cf_down()
                         break
 
                 except asyncio.TimeoutError:
                     self._log(f"[CF ERROR] Timeout after {time.time() - t_fallback_start:.2f}s")
+                    self._mark_cf_down()
                     break
                 except Exception as e:
                     self._log(f"[CF ERROR] {type(e).__name__}: {e}")
+                    self._mark_cf_down()
                     break
                     
 # ======================================================
@@ -627,6 +644,15 @@ def get_engine_status() -> dict:
     all_keys_down = blocked_ratio >= 1.0
 
     cf_configured = bool(ai_engine.config.cf_account_id and ai_engine.config.cf_token)
+    
+    cf_blocked_until = 0
+    try:
+        if os.path.exists("/tmp/fastweb_ai_status.json"):
+            with open("/tmp/fastweb_ai_status.json", "r") as f:
+                cf_blocked_until = json.load(f).get("cf_blocked_until", 0)
+    except: pass
+    
+    cf_online = cf_configured and (cf_blocked_until <= now)
 
     gemini_keys_down = (blocked_ratio >= 1.0)
     gemini_two_models_down = (primary_down and secondary_down)
@@ -635,7 +661,7 @@ def get_engine_status() -> dict:
     gemini_completely_down = gemini_keys_down or gemini_two_models_down
 
     # 4. If gemini and secondary model down -> Temporarily Unavailable
-    if gemini_completely_down and not cf_configured:
+    if gemini_completely_down and not cf_online:
         return {"status": "unavailable", "label": "Temporarily Unavailable", "dot": "🚫", "color": ""}
     
     # 3. If all gemini api keys or 2 gemini models blacklisted -> Heavy traffic
