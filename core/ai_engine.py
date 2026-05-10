@@ -246,8 +246,30 @@ class GeminiProvider:
         self.current_key_idx = 0
         self.clients = {}
         self.blocked_keys = {}
-        self.blocked_models = {}  # NEW: Tracks 503 global model blacklists
+        self.blocked_models = {}  # Tracks 503 global model blacklists
         self.lock = asyncio.Lock()
+        self.status_file = "/tmp/fastweb_ai_status.json"
+
+    def _sync_state(self, write=False):
+        now = time.time()
+        try:
+            if write:
+                data = {
+                    "blocked_keys": {k: exp for k, exp in self.blocked_keys.items() if exp > now},
+                    "blocked_models": {m: exp for m, exp in self.blocked_models.items() if exp > now}
+                }
+                with open(self.status_file, "w") as f:
+                    json.dump(data, f)
+            else:
+                if os.path.exists(self.status_file):
+                    with open(self.status_file, "r") as f:
+                        data = json.load(f)
+                        for k, exp in data.get("blocked_keys", {}).items():
+                            if exp > now: self.blocked_keys[k] = max(self.blocked_keys.get(k, 0), exp)
+                        for m, exp in data.get("blocked_models", {}).items():
+                            if exp > now: self.blocked_models[m] = max(self.blocked_models.get(m, 0), exp)
+        except Exception:
+            pass
 
     def _log(self, message):
         if self.debug:
@@ -259,6 +281,7 @@ class GeminiProvider:
         return self.clients[api_key]
 
     async def _get_next_available_key(self):
+        self._sync_state(write=False)
         now = time.time()
         async with self.lock:
             self.blocked_keys = {k: exp for k, exp in self.blocked_keys.items() if exp > now}
@@ -340,6 +363,7 @@ class GeminiProvider:
                     if "503" in err:
                         # Blacklist the model globally, but preserve the API key
                         self.blocked_models[target_model] = time.time() + 600
+                        self._sync_state(write=True)
                         self._log(f"[BLOCK] Model {target_model} returned 503. Blacklisted globally for 10m.")
                         continue # Loops back to try secondary model on SAME key
 
@@ -347,9 +371,10 @@ class GeminiProvider:
                         self._log(f"[BLOCK] Key {key_num} safety triggered. Switching to Cloudflare.")
                         raise FallbackRequired("Safety triggered")
                     else:
-                        # Standard 429 or quota error -> Blacklist Key
+                        # Standard 429, quota, or invalid key error -> Blacklist Key
                         async with self.lock: 
                             self.blocked_keys[key] = time.time() + 600
+                        self._sync_state(write=True)
                         self._log(f"[FAIL] Key {key_num} | Error: {err}")
                         reason = "429" if "429" in err else "other"
                         break # Breaks the model loop, moves to NEXT key
@@ -557,15 +582,18 @@ class LacebitAIEngine:
 
         # 5. SECONDARY EXECUTION: CLOUDFLARE FALLBACK
         if should_fallback:
+            cf_yielded = False
             try:
                 async for chunk in self.cloudflare.stream_generation(sys_instr, history, user_message, opt_image):
                     yield chunk
-                return  # Complete success
+                    cf_yielded = True
+                if cf_yielded:
+                    return  # Complete success
             except Exception as e:
                 if self.DEBUG_MODE: 
                     print(f"[{datetime.now().strftime('%H:%M:%S')}] [CF ENGINE ERROR] {e}")
 
-        # 6. FINAL ERROR HANDLING
+        # 6. FINAL ERROR HANDLING — prefix with \x00 so frontend transitions from 'thinking'
         if failure_reason == "429":
             yield "\x00we are facing high traffic kindly wait !! 🙏 We are facing token shortage issue"
         else:
@@ -585,23 +613,25 @@ def get_engine_status() -> dict:
     """
     now = time.time()
     g = ai_engine.gemini
-
+    g._sync_state(write=False)
+    
     total_keys = len(g.api_keys)
     blocked_keys = sum(1 for exp in g.blocked_keys.values() if exp > now)
     blocked_models = {m for m, exp in g.blocked_models.items() if exp > now}
 
-    blocked_ratio = blocked_keys / total_keys if total_keys > 0 else 0
+    blocked_ratio = blocked_keys / total_keys if total_keys > 0 else 1.0
 
     primary_down   = g.primary_model in blocked_models
     secondary_down = g.secondary_model in blocked_models
     both_models_down = primary_down and secondary_down
+    all_keys_down = blocked_ratio >= 1.0
 
     cf_configured = bool(ai_engine.config.cf_account_id and ai_engine.config.cf_token)
 
     # --- Status Logic ---
-    if both_models_down and not cf_configured:
+    if (both_models_down or all_keys_down) and not cf_configured:
         return {"status": "unavailable", "label": "Temporarily Unavailable", "dot": "🚫", "color": ""}
-    elif both_models_down or blocked_ratio >= 1.0:
+    elif both_models_down or all_keys_down:
         return {"status": "heavy", "label": "Heavy Traffic", "dot": "red", "color": "#e74c3c"}
     elif blocked_ratio >= 0.65 or primary_down:
         return {"status": "crowded", "label": "Crowded", "dot": "yellow", "color": "#f39c12"}
