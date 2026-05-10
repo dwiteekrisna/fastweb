@@ -268,7 +268,7 @@
         </button>
         <div class="ai-status">
           <div class="ai-avatar">
-            <img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML='<svg viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'#fff\' stroke-width=\'1.5\' width=\'20\' height=\'20\'><rect x=\'3\' y=\'8\' width=\'18\' height=\'12\' rx=\'3\'/><path d=\'M9 8V6a3 3 0 0 1 6 0v2\'/><circle cx=\'9\' cy=\'14\' r=\'1.5\' fill=\'#fff\'/><circle cx=\'15\' cy=\'14\' r=\'1.5\' fill=\'#fff\'/></svg>'">
+            <img src="/static/bot.png?v=20240510" alt="AI" onerror="this.parentElement.innerHTML='<svg viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'#fff\' stroke-width=\'1.5\' width=\'20\' height=\'20\'><rect x=\'3\' y=\'8\' width=\'18\' height=\'12\' rx=\'3\'/><path d=\'M9 8V6a3 3 0 0 1 6 0v2\'/><circle cx=\'9\' cy=\'14\' r=\'1.5\' fill=\'#fff\'/><circle cx=\'15\' cy=\'14\' r=\'1.5\' fill=\'#fff\'/></svg>'">
           </div>
           <div class="ai-info">
             <div class="ai-name">LaceBit AI Assistant</div>
@@ -346,7 +346,7 @@ let chatHistory = [], selFile = null, selPreviewSrc = null, isTyping = false;
 function welcomeHTML(){
   return `<div class="welcome" id="welcome">
     <div class="welcome-icon">
-      <img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML='🤖'">
+      <img src="/static/bot.png?v=20240510" alt="AI" onerror="this.parentElement.innerHTML='🤖'">
     </div>
     <h2>Hi, ${escT(USER_FIRST)} 👋</h2>
     <p>I'm LaceBit AI, your campus AI assistant. Ask me anything — about academics, events, or just have a conversation!</p>
@@ -558,7 +558,7 @@ async function addBotMsg(text){
   const hasCode = text.includes('```') || text.includes('|') || /^#{1,6} /m.test(text);
   const row=document.createElement('div'); row.className='msg-row bot';
   const av=document.createElement('div'); av.className='msg-av bot';
-  av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
+  av.innerHTML='<img src="/static/bot.png?v=20240510" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
   const wrap=document.createElement('div');
   wrap.className = hasCode ? 'bubble-wrap wide' : 'bubble-wrap';
   const bub=document.createElement('div'); bub.className='bubble bot';
@@ -582,7 +582,7 @@ function showTyping(){
   // Inner row holds avatar + bubble side by side
   const inner=document.createElement('div'); inner.className='typing-row-inner';
   const av=document.createElement('div'); av.className='msg-av bot';
-  av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
+  av.innerHTML='<img src="/static/bot.png?v=20240510" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
   const bub=document.createElement('div'); bub.className='typing-bubble'; bub.id='typing-bubble';
   bub.innerHTML='<span style="font-size:13px; color:var(--muted); font-weight:500;">AI is thinking</span><div class="tdot" style="margin-left:6px;"></div><div class="tdot"></div><div class="tdot"></div>';
   inner.appendChild(av); inner.appendChild(bub);
@@ -695,7 +695,7 @@ async function send(){
 
         row = document.createElement('div'); row.className='msg-row bot streaming-in';
         av  = document.createElement('div'); av.className='msg-av bot';
-        av.innerHTML='<img src="/static/bot.png" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
+        av.innerHTML='<img src="/static/bot.png?v=20240510" alt="AI" onerror="this.parentElement.innerHTML=\'🤖\'">';
 
         wrap       = document.createElement('div'); wrap.className='bubble-wrap';
         bub        = document.createElement('div'); bub.className='bubble bot';
