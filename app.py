@@ -157,11 +157,39 @@ async def favicon():
 
 @app.get('/api/status')
 async def api_status(request: Request):
-    """Lightweight endpoint: returns AI engine health for the chat status indicator."""
+    """SSE endpoint: pushes AI engine health updates for the chat status indicator."""
     user = auth.get_current_user(request)
     if not user:
         return JSONResponse({"error": "Unauthorized"}, status_code=401)
-    return JSONResponse(get_engine_status())
+
+    async def event_generator():
+        last_status = None
+        try:
+            while True:
+                # Check for client disconnect
+                if await request.is_disconnected():
+                    break
+                
+                current_status = get_engine_status()
+                # Only push if status has changed, reducing bandwidth dramatically
+                if current_status != last_status:
+                    yield f"data: {json.dumps(current_status)}\n\n"
+                    last_status = current_status
+                
+                # Sleep to prevent high CPU usage, check every 5 seconds
+                await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            pass
+
+    return StreamingResponse(
+        event_generator(), 
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # Prevents Nginx from buffering SSE
+        }
+    )
 
 @app.get('/')
 async def index(): return RedirectResponse(url='/login', status_code=303)

@@ -853,15 +853,20 @@ function updateAIStatus(data) {
   }
 }
 
-async function pollAIStatus() {
-  try {
-    const res = await fetch('/api/status');
-    if (res.ok) { const data = await res.json(); updateAIStatus(data); }
-  } catch(e) {}
+function setupAIStatusSSE() {
+  const evtSource = new EventSource('/api/status');
+  evtSource.onmessage = function(event) {
+    try {
+      const data = JSON.parse(event.data);
+      updateAIStatus(data);
+    } catch(e) {}
+  };
+  evtSource.onerror = function() {
+    // Reconnection is handled automatically by the browser
+  };
 }
 
-pollAIStatus(); // Run immediately on page load
-setInterval(pollAIStatus, 30000); // Then every 30 seconds
+setupAIStatusSSE(); // Connect to SSE stream on page load
 
 document.getElementById('i').focus();
 </script>
