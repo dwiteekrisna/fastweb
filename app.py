@@ -156,8 +156,11 @@ async def favicon():
     return FileResponse(os.path.join(BASE_DIR, 'static', 'bot.png'), media_type='image/png')
 
 @app.get('/api/status')
-async def api_status():
+async def api_status(request: Request):
     """Lightweight endpoint: returns AI engine health for the chat status indicator."""
+    user = auth.get_current_user(request)
+    if not user:
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
     return JSONResponse(get_engine_status())
 
 @app.get('/')
