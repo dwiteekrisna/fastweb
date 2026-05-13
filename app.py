@@ -157,39 +157,51 @@ async def favicon():
 
 @app.get('/api/status')
 async def api_status(request: Request):
-    """SSE endpoint: pushes AI engine health updates for the chat status indicator."""
+    """
+    Dual-purpose endpoint: 
+    - Standard JSON (default)
+    - SSE Stream (if Accept: text/event-stream is provided)
+    """
     user = auth.get_current_user(request)
     if not user:
         return JSONResponse({"error": "Unauthorized"}, status_code=401)
 
-    async def event_generator():
-        last_status = None
-        try:
-            while True:
-                # Check for client disconnect
-                if await request.is_disconnected():
-                    break
-                
+    # 1. Check if the client wants SSE
+    if request.headers.get("accept") == "text/event-stream":
+        async def event_generator():
+            last_status = None
+            try:
+                # Initial send
                 current_status = get_engine_status()
-                # Only push if status has changed, reducing bandwidth dramatically
-                if current_status != last_status:
-                    yield f"data: {json.dumps(current_status)}\n\n"
-                    last_status = current_status
+                yield f"data: {json.dumps(current_status)}\n\n"
+                last_status = current_status
                 
-                # Sleep to prevent high CPU usage, check every 5 seconds
-                await asyncio.sleep(5)
-        except asyncio.CancelledError:
-            pass
+                counter = 0
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    
+                    current_status = get_engine_status()
+                    if current_status != last_status:
+                        yield f"data: {json.dumps(current_status)}\n\n"
+                        last_status = current_status
+                    
+                    counter += 5
+                    if counter >= 15:
+                        yield ":ping\n\n"
+                        counter = 0
+                    await asyncio.sleep(5)
+            except asyncio.CancelledError: pass
+            except Exception as e: print(f"[SSE Error] {e}")
 
-    return StreamingResponse(
-        event_generator(), 
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"  # Prevents Nginx from buffering SSE
-        }
-    )
+        return StreamingResponse(
+            event_generator(), 
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+        )
+
+    # 2. Otherwise return standard JSON for the immediate initial load
+    return JSONResponse(get_engine_status())
 
 @app.get('/')
 async def index(): return RedirectResponse(url='/login', status_code=303)
